@@ -1,0 +1,84 @@
+// Serialized bounded workflow reference. No actual timers, storage or workers.
+// Phase: 0 ready, 1 running, 2 success, 3 cancelled, 4 exhausted.
+// Operation: 0 start, 1 complete, 2 expire, 3 cancel.
+define class Workflow as
+  let int phase = 0;
+  let int attempt = 0;
+  let int clock = 0;
+  let int deadline = 0;
+  pub fnc status(): int { return self.phase; }
+  pub fnc generation(): int { return self.attempt; }
+  pub fnc logical_time(): int { return self.clock; }
+  pub fnc expiry(): int { return self.deadline; }
+  pub fnc apply(int op,int token,int now): bool {
+    if now < self.clock || now > 1000000 || self.phase >= 2; do return false; fi
+    if op == 0 && self.phase == 0 && self.attempt < 3 && now <= 999998; do
+      self.attempt = self.attempt+1;
+      self.deadline = now+2;
+      self.phase = 1;
+    elif op == 1 && self.phase == 1 && token == self.attempt && now < self.deadline; do
+      self.phase = 2;
+      self.deadline = 0;
+    elif op == 2 && self.phase == 1 && token == self.attempt && now >= self.deadline; do
+      if self.attempt == 3; do self.phase = 4; else self.phase = 0; fi
+      self.deadline = 0;
+    elif op == 3; do
+      self.phase = 3;
+      self.deadline = 0;
+    else
+      return false;
+    fi
+    self.clock = now;
+    return true;
+  }
+end
+fnc check(bool ok,String scenario): void {
+  if !ok; do rt fail(scenario); fi
+}
+fnc exercise(): void {
+  let int startTime = 0;
+  let int cases = 0;
+  while startTime <= 8; do
+    let int offset = 0;
+    while offset <= 3; do
+      let mut Workflow w = new Workflow();
+      check(w.apply(0,0,startTime+0), "start");
+      check(w.generation() == 1 && w.expiry() == startTime+2, "attempt and deadline");
+      check(!w.apply(1,0,startTime+0) && w.status() == 1 && w.logical_time() == startTime, "stale completion atomic");
+      val completed = w.apply(1,1,startTime+offset);
+      if offset < 2; do
+        check(completed && w.status() == 2, "timely completion");
+        check(!w.apply(3,0,startTime+offset) && w.status() == 2, "terminal immutable");
+      else
+        check(!completed && w.status() == 1 && w.logical_time() == startTime, "late completion rejected");
+        check(w.apply(2,1,startTime+offset) && w.status() == 0, "expiry permits retry");
+        check(w.apply(0,0,startTime+offset) && w.generation() == 2, "retry generation");
+        check(!w.apply(1,1,startTime+offset), "old generation rejected");
+        check(w.apply(3,0,startTime+offset) && w.status() == 3, "cancel retry");
+      fi
+      cases = cases+1;
+      offset = offset+1;
+    done
+    startTime = startTime+1;
+  done
+  check(cases == 36, "boundary inventory");
+  let mut capped = new Workflow();
+  check(capped.apply(0,0,0) && capped.apply(2,1,2), "first expiry");
+  check(capped.apply(0,0,2) && capped.apply(2,2,4), "second expiry");
+  check(capped.apply(0,0,4) && capped.apply(2,3,6), "third expiry");
+  check(capped.status() == 4 && !capped.apply(0,0,6), "retry exhaustion");
+  let mut timers = new Workflow();
+  check(timers.apply(0,0,0) && timers.apply(2,1,2), "first timer");
+  check(timers.apply(0,0,2) && timers.generation() == 2, "replacement attempt");
+  check(!timers.apply(2,1,4) && timers.status() == 1 && timers.logical_time() == 2 && timers.expiry() == 4, "stale timer cannot expire replacement");
+  check(timers.apply(2,2,4) && timers.status() == 0, "current timer expires");
+  check(!timers.apply(2,2,4) && timers.generation() == 2, "duplicate timer rejected");
+  let mut bounds = new Workflow();
+  check(!bounds.apply(0,0,-1) && !bounds.apply(0,0,1000001), "invalid time");
+  check(!bounds.apply(0,0,999999), "unreachable deadline rejected");
+  check(bounds.apply(0,0,0) && !bounds.apply(2,1,1), "early expiry rejected");
+}
+pub fnc main(): void {
+  exercise();
+  stdio.stdout.println("PASS temporal-workflow");
+}
