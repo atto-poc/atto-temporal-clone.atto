@@ -1,0 +1,15 @@
+{
+  "params": [
+    "op",
+    "phase",
+    "generation",
+    "token",
+    "top"
+  ],
+  "operations": [
+    0,
+    1
+  ],
+  "assertions": 640,
+  "reference": "(ite (or (and (= op 0) (= phase 1) (> generation 0) (= token generation) (= top 0)) (and (= op 1) (= phase 3) (> top 0) (= token top))) 1 0)"
+}
